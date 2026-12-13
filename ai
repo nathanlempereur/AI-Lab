@@ -1,0 +1,835 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ==============================================================================
+# ai - Interface CLI interactive & one-shot pour Ollama + LXC
+# Dépendances obligatoires : curl, jq (et utilitaires POSIX de base)
+# Dépendances optionnelles : sudo, lxc-start, lxc-stop, lxc-ls, lxc-info, lxc-attach
+# ==============================================================================
+
+# Capture des variables d'environnement avant l'application des valeurs par défaut
+ENV_OLLAMA_URL="${OLLAMA_URL:-}"
+ENV_AI_MODEL="${AI_MODEL:-}"
+
+# Valeurs par défaut
+OLLAMA_URL="http://10.0.3.50:11434"
+MODEL=""
+USE_LXC=1   # 1 = serveur LXC (active /lxc), 0 = autre serveur (masque /lxc)
+LXC_NAME="[nom du conteneurs]"
+
+# Couleurs ANSI
+BOLD="\033[1m"
+DIM="\033[2m"
+RED="\033[0;31m"
+GREEN="\033[0;32m"
+YELLOW="\033[0;33m"
+BLUE="\033[0;34m"
+CYAN="\033[0;36m"
+NC="\033[0m"
+
+# ------------------------------------------------------------------------------
+# 1. Vérification immédiate des dépendances (exécutée avant toute autre action)
+# ------------------------------------------------------------------------------
+REQUIRED_CMDS=(curl jq mktemp tee date clear cat mv rm)
+LXC_CMDS=(sudo lxc-start lxc-stop lxc-ls lxc-info lxc-attach)
+MISSING_REQUIRED=()
+MISSING_LXC=()
+LXC_READY=1
+
+if (( BASH_VERSINFO[0] < 4 )); then
+    printf '%b[ERROR]%b Bash 4.0 ou supérieur est requis (version détectée : %s).\n' "${RED}" "${NC}" "${BASH_VERSION}" >&2
+    exit 1
+fi
+
+for cmd in "${REQUIRED_CMDS[@]}"; do
+    if ! command -v "${cmd}" >/dev/null 2>&1; then
+        MISSING_REQUIRED+=("${cmd}")
+    fi
+done
+
+if [[ "${#MISSING_REQUIRED[@]}" -gt 0 ]]; then
+    printf '%b[ERROR]%b Dépendances obligatoires manquantes : %s\n' "${RED}" "${NC}" "${MISSING_REQUIRED[*]}" >&2
+    if command -v pacman >/dev/null 2>&1; then
+        printf '%b[INFO]%b  Commande d'\''installation : sudo pacman -S %s\n' "${CYAN}" "${NC}" "${MISSING_REQUIRED[*]}" >&2
+    elif command -v apt-get >/dev/null 2>&1; then
+        printf '%b[INFO]%b  Commande d'\''installation : sudo apt-get update && sudo apt-get install -y %s\n' "${CYAN}" "${NC}" "${MISSING_REQUIRED[*]}" >&2
+    elif command -v dnf >/dev/null 2>&1; then
+        printf '%b[INFO]%b  Commande d'\''installation : sudo dnf install -y %s\n' "${CYAN}" "${NC}" "${MISSING_REQUIRED[*]}" >&2
+    fi
+    exit 1
+fi
+
+if [[ "${USE_LXC}" == "1" ]]; then
+    for cmd in "${LXC_CMDS[@]}"; do
+        if ! command -v "${cmd}" >/dev/null 2>&1; then
+            MISSING_LXC+=("${cmd}")
+            LXC_READY=0
+        fi
+    done
+else
+    LXC_READY=0
+fi
+
+# ------------------------------------------------------------------------------
+# 2. Variables, configuration et fichiers temporaires
+# ------------------------------------------------------------------------------
+CONFIG_DIR="${HOME}/.config/ai-cli"
+CONFIG_FILE="${CONFIG_DIR}/config"
+LOG_DIR="${HOME}/.local/share/ai-cli"
+LOG_FILE="${LOG_DIR}/ai-cli.log"
+
+
+
+mkdir -p "${CONFIG_DIR}" "${LOG_DIR}"
+
+# Fichiers temporaires (nettoyés automatiquement à la sortie)
+TMP_DIR="$(mktemp -d)"
+HISTORY_FILE="${TMP_DIR}/history.json"
+PAYLOAD_FILE="${TMP_DIR}/payload.json"
+INPUT_FILE="${TMP_DIR}/input.txt"
+REPLY_FILE="${TMP_DIR}/reply.txt"
+echo "[]" > "${HISTORY_FILE}"
+
+cleanup() {
+    rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------------------------
+# Logs
+# ------------------------------------------------------------------------------
+write_log() {
+    local level="$1"
+    shift
+    printf '[%s] %s - %s\n' "${level}" "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "${LOG_FILE}"
+}
+
+log_info() {
+    write_log "INFO" "$*"
+    printf '%b[INFO]%b %s\n' "${CYAN}" "${NC}" "$*"
+}
+
+log_ok() {
+    write_log "OK" "$*"
+    printf '%b[OK]%b %s\n' "${GREEN}" "${NC}" "$*"
+}
+
+log_warn() {
+    write_log "WARN" "$*"
+    printf '%b[WARN]%b %s\n' "${YELLOW}" "${NC}" "$*" >&2
+}
+
+log_error() {
+    write_log "ERROR" "$*"
+    printf '%b[ERROR]%b %s\n' "${RED}" "${NC}" "$*" >&2
+}
+
+# ------------------------------------------------------------------------------
+# Configuration persistante (~/.config/ai-cli/config)
+# ------------------------------------------------------------------------------
+load_config() {
+    if [[ -f "${CONFIG_FILE}" ]]; then
+        # shellcheck disable=SC1090
+        source "${CONFIG_FILE}"
+    fi
+    if [[ -n "${ENV_OLLAMA_URL}" ]]; then
+        OLLAMA_URL="${ENV_OLLAMA_URL}"
+    fi
+    if [[ -n "${ENV_AI_MODEL}" ]]; then
+        MODEL="${ENV_AI_MODEL}"
+    fi
+}
+
+save_config() {
+    cat <<EOF > "${CONFIG_FILE}"
+OLLAMA_URL="${OLLAMA_URL}"
+MODEL="${MODEL}"
+LXC_NAME="${LXC_NAME}"
+EOF
+    write_log "INFO" "Configuration sauvegardée (URL=${OLLAMA_URL}, MODEL=${MODEL}, LXC=${LXC_NAME})"
+}
+
+# ------------------------------------------------------------------------------
+# Interface Box-Design & Statut
+# ------------------------------------------------------------------------------
+check_api() {
+    curl -fsS --max-time 2 "${OLLAMA_URL}/api/tags" >/dev/null 2>&1
+}
+
+get_history_count() {
+    jq 'length' "${HISTORY_FILE}" 2>/dev/null || echo "0"
+}
+
+draw_header() {
+    local status_text
+    if check_api; then
+        status_text="${GREEN}● EN LIGNE${NC}"
+    else
+        status_text="${RED}● HORS LIGNE${NC}"
+    fi
+
+    local deps_text
+    if [[ "${USE_LXC}" == "1" ]]; then
+        if [[ "${LXC_READY}" -eq 1 ]]; then
+            deps_text="${GREEN}OK (complet)${NC}"
+        else
+            deps_text="${YELLOW}OK (sans LXC)${NC}"
+        fi
+    else
+        deps_text="${GREEN}OK${NC}"
+    fi
+
+    local msg_count
+    msg_count="$(get_history_count)"
+
+    printf '%b' "${CYAN}"
+    printf '┌──────────────────────────────────────────────────────────────────────┐\n'
+    if [[ "${USE_LXC}" == "1" ]]; then
+        printf '│%b  AI-CLI  —  Assistant Système Local (Ollama / LXC)                   %b│\n' "${BOLD}" "${NC}${CYAN}"
+    else
+        printf '│%b  AI-CLI  —  Assistant Système Local (Ollama)                         %b│\n' "${BOLD}" "${NC}${CYAN}"
+    fi
+    printf '├──────────────────────────────────────────────────────────────────────┤\n'
+    printf '%b' "${NC}"
+    printf '│  Serveur : %-34s  Statut : %b\n' "${OLLAMA_URL}" "${status_text}"
+    if [[ "${USE_LXC}" == "1" ]]; then
+        printf '│  Modèle  : %-34s  LXC    : %s\n' "${MODEL}" "${LXC_NAME}"
+    else
+        printf '│  Modèle  : %-34s\n' "${MODEL}"
+    fi
+    printf '│  Contexte: %-34s  Déps   : %b\n' "${msg_count} message(s)" "${deps_text}"
+    printf '%b' "${CYAN}"
+    printf '├──────────────────────────────────────────────────────────────────────┤\n'
+    if [[ "${USE_LXC}" == "1" ]]; then
+        printf '│%b  /help /menu /model /ip /file /cmd /ps /pull /lxc /clear /quit       %b│\n' "${DIM}" "${NC}${CYAN}"
+    else
+        printf '│%b  /help /menu /model /ip /file /cmd /ps /pull /clear /quit            %b│\n' "${DIM}" "${NC}${CYAN}"
+    fi
+    printf '└──────────────────────────────────────────────────────────────────────┘\n'
+    printf '%b\n' "${NC}"
+
+    if [[ "${USE_LXC}" == "1" && "${LXC_READY}" -eq 0 ]]; then
+        log_warn "Dépendances LXC absentes (${MISSING_LXC[*]}) : le chat fonctionne, mais le menu /lxc est indisponible."
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Manuel d'utilisation complet (/help, /h, /man, ai --help)
+# ------------------------------------------------------------------------------
+show_help() {
+    local sec=1
+
+    printf '\n%b' "${CYAN}"
+    printf '┌──────────────────────────────────────────────────────────────────────┐\n'
+    if [[ "${USE_LXC}" == "1" ]]; then
+        printf '│%b  MANUEL D'\''UTILISATION  —  AI-CLI (Ollama + LXC)                      %b│\n' "${BOLD}" "${NC}${CYAN}"
+    else
+        printf '│%b  MANUEL D'\''UTILISATION  —  AI-CLI (Ollama)                            %b│\n' "${BOLD}" "${NC}${CYAN}"
+    fi
+    printf '└──────────────────────────────────────────────────────────────────────┘\n'
+    printf '%b' "${NC}"
+
+    printf '\n%b%d. PRINCIPE DE FONCTIONNEMENT%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    ((sec++))
+    printf '  • Sans argument (`ai`), l'\''application démarre en mode interactif avec\n'
+    printf '    mémoire de conversation (l'\''IA se souvient de vos échanges en cours).\n'
+    printf '  • Tapez directement votre question pour discuter avec le modèle actif,\n'
+    printf '    ou utilisez une commande commençant par `/` pour piloter l'\''outil.\n'
+
+    printf '\n%b%d. CONFIGURATION & NAVIGATION%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    ((sec++))
+    printf '  %b/menu%b  (ou /m)\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Ouvre le menu principal numéroté pour accéder à toutes les actions\n'
+    printf '      au clavier sans retenir les commandes slash.\n'
+    printf '  %b/model%b\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Interroge votre serveur Ollama, liste les modèles disponibles et\n'
+    printf '      change le modèle actif (ex. sysadmin:latest, llama3.1:8b).\n'
+    printf '      Le choix est automatiquement sauvegardé pour les sessions suivantes.\n'
+    printf '  %b/ip%b\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Modifie l'\''adresse IP ou l'\''URL du serveur Ollama (port 11434 ajouté\n'
+    printf '      automatiquement si omis), teste la connexion et sauvegarde l'\''URL.\n'
+    printf '      Exemple : 10.0.3.50  ou  192.168.1.20:11434\n'
+
+    printf '\n%b%d. ANALYSE DE FICHIERS & COMMANDES SYSTÈME%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    ((sec++))
+    printf '  %b/file [chemin]%b\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Lit un fichier local (script, config, log), vous demande une consigne\n'
+    printf '      (Entrée = audit complet) et injecte son contenu dans le chat.\n'
+    printf '      Exemple : /file ~/mon_script.sh   ou   /file /etc/nginx/nginx.conf\n'
+    printf '  %b/cmd [commande]%b\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Exécute une commande shell sur votre PC, affiche sa sortie (stdout +\n'
+    printf '      stderr), puis propose de l'\''envoyer à l'\''IA pour analyse/dépannage.\n'
+    printf '      Exemple : /cmd journalctl -u nginx -n 30   ou   /cmd ss -tlnp\n'
+
+    printf '\n%b%d. GESTION DES MODÈLES OLLAMA%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    ((sec++))
+    printf '  %b/ps%b\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Affiche les modèles actuellement chargés en RAM sur le serveur Ollama,\n'
+    printf '      leur empreinte mémoire (Mo) et leur heure d'\''expiration automatique.\n'
+    printf '  %b/pull%b\n' "${BOLD}${GREEN}" "${NC}"
+    printf '      Télécharge un nouveau modèle directement sur le serveur Ollama avec\n'
+    printf '      suivi de progression en direct (ex. qwen2.5-coder:3b, mistral:7b).\n'
+
+    if [[ "${USE_LXC}" == "1" ]]; then
+        printf '\n%b%d. PILOTAGE DU CONTENEUR LXC (/lxc)%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+        ((sec++))
+        printf '  %b/lxc%b\n' "${BOLD}${GREEN}" "${NC}"
+        printf '      Ouvre le sous-menu d'\''administration LXC (demande `sudo` uniquement\n'
+        printf '      lors de l'\''exécution d'\''une action) :\n'
+        printf '      [1] Démarrer le conteneur LXC (%s)\n' "${LXC_NAME}"
+        printf '      [2] Arrêter le conteneur (libère toute la RAM et économise la batterie)\n'
+        printf '      [3] Afficher l'\''état, l'\''IP et la consommation RAM (`lxc-ls`, `lxc-info`)\n'
+        printf '      [4] Mettre à jour Ollama + Open WebUI (`docker compose pull && up -d`)\n'
+        printf '      [5] Recompiler le profil `sysadmin` depuis `/opt/ai-stack/Modelfile.sysadmin`\n'
+        printf '      [6] Ouvrir un shell root dans le conteneur (`lxc-attach`)\n'
+        printf '      [7] Changer le nom du conteneur LXC ciblé (sauvegardé)\n'
+    fi
+
+    printf '\n%b%d. GESTION DE LA SESSION%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    ((sec++))
+    printf '  %b/clear%b (ou /c)      Efface l'\''historique de la discussion et rafraîchit l'\''écran.\n' "${BOLD}${GREEN}" "${NC}"
+    printf '  %b/help%b  (ou /h,/man) Affiche ce manuel d'\''utilisation complet.\n' "${BOLD}${GREEN}" "${NC}"
+    printf '  %b/quit%b  (ou /exit,/q)Ferme proprement l'\''application (nettoie les fichiers temp).\n' "${BOLD}${GREEN}" "${NC}"
+
+    printf '\n%b%d. MODE LIGNE DE COMMANDE RAPIDE (ONE-SHOT & PIPES)%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    ((sec++))
+    printf '  Utilisable directement depuis Bash sans ouvrir l'\''interface interactive :\n'
+    printf '  • Question directe :\n'
+    printf '      %bai "Donne la commande tcpdump pour capturer le port 53 sur eth0"%b\n' "${DIM}" "${NC}"
+    printf '  • Analyse via pipe (stdout + erreurs avec 2>&1) :\n'
+    printf '      %bjournalctl -n 30 | ai "Identifie les erreurs critiques"%b\n' "${DIM}" "${NC}"
+    printf '      %bnginx -t 2>&1 | ai "Explique cette erreur"%b\n' "${DIM}" "${NC}"
+    printf '  • Audit direct d'\''un fichier par redirection :\n'
+    printf '      %bai "Vérifie la sécurité de ce script" < ~/mon_script.sh%b\n' "${DIM}" "${NC}"
+    printf '  • Forcer ponctuellement le modèle ou le serveur (sans modifier la config) :\n'
+    printf '      %bAI_MODEL="llama3.1:8b" ai "Différence entre SNAT et MASQUERADE"%b\n' "${DIM}" "${NC}"
+    printf '      %bOLLAMA_URL="http://192.168.1.50:11434" ai "Test de connexion"%b\n' "${DIM}" "${NC}"
+    printf '  • Afficher ce manuel depuis le shell :\n'
+    printf '      %bai --help%b\n' "${DIM}" "${NC}"
+
+    printf '\n%b%d. FICHIERS & JOURNAUX%b\n' "${BOLD}${YELLOW}" "${sec}" "${NC}"
+    printf '  • Configuration persistante : %s\n' "${CONFIG_FILE}"
+    printf '  • Journal d'\''activité        : %s\n' "${LOG_FILE}"
+    printf '  • Serveur / Modèle actifs   : %s  |  %s\n\n' "${OLLAMA_URL}" "${MODEL}"
+}
+
+# ------------------------------------------------------------------------------
+# Actions Ollama (Modèles, IP, RAM, Pull)
+# ------------------------------------------------------------------------------
+select_model() {
+    if ! check_api; then
+        if [[ "${USE_LXC}" == "1" ]]; then
+            log_error "API Ollama inaccessible sur ${OLLAMA_URL}. Utilise /ip ou /lxc pour démarrer le conteneur."
+        else
+            log_error "API Ollama inaccessible sur ${OLLAMA_URL}. Utilise /ip ou vérifie le serveur Ollama."
+        fi
+        return 1
+    fi
+
+    local models=()
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] && models+=("${line}")
+    done < <(curl -fsS --max-time 5 "${OLLAMA_URL}/api/tags" | jq -r '.models[].name')
+
+    if [[ "${#models[@]}" -eq 0 ]]; then
+        log_warn "Aucun modèle trouvé sur ${OLLAMA_URL}. Utilise /pull pour en télécharger un."
+        return 1
+    fi
+
+    printf '\n%bModèles disponibles sur %s :%b\n' "${BOLD}${CYAN}" "${OLLAMA_URL}" "${NC}"
+    local i
+    for i in "${!models[@]}"; do
+        local marker=" "
+        if [[ "${models[$i]}" == "${MODEL}" ]]; then
+            marker="*"
+        fi
+        printf '  %b[%d]%b %s %s\n' "${GREEN}" "$((i + 1))" "${NC}" "${marker}" "${models[$i]}"
+    done
+    printf '  %b[0]%b Annuler\n\n' "${DIM}" "${NC}"
+
+    local choice
+    read -e -r -p "Numéro du modèle : " choice
+    if [[ -z "${choice}" || "${choice}" == "0" ]]; then
+        return 0
+    fi
+
+    if [[ "${choice}" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#models[@]} )); then
+        MODEL="${models[$((choice - 1))]}"
+        save_config
+        log_ok "Modèle actif défini sur : ${MODEL}"
+    else
+        log_error "Choix invalide : ${choice}"
+    fi
+}
+
+change_ip() {
+    printf '\n%bURL actuelle :%b %s\n' "${BOLD}" "${NC}" "${OLLAMA_URL}"
+    printf '%bExemples : 10.0.3.50  |  192.168.1.25:11434  |  http://10.0.3.50:11434%b\n' "${DIM}" "${NC}"
+
+    local new_input
+    read -e -r -p "Nouvelle IP / URL (vide pour annuler) : " new_input
+    if [[ -z "${new_input}" ]]; then
+        return 0
+    fi
+
+    local formatted_url="${new_input}"
+    if [[ ! "${formatted_url}" =~ ^https?:// ]]; then
+        formatted_url="http://${formatted_url}"
+    fi
+    if [[ ! "${formatted_url}" =~ :[0-9]+(/.*)?$ ]]; then
+        formatted_url="${formatted_url}:11434"
+    fi
+    formatted_url="${formatted_url%/}"
+
+    OLLAMA_URL="${formatted_url}"
+    save_config
+
+    if check_api; then
+        log_ok "Connexion validée sur ${OLLAMA_URL}"
+    else
+        log_warn "URL sauvegardée (${OLLAMA_URL}), mais l'API ne répond pas pour le moment."
+    fi
+}
+
+show_loaded_models() {
+    if ! check_api; then
+        log_error "API Ollama inaccessible sur ${OLLAMA_URL}."
+        return 1
+    fi
+
+    printf '\n%bModèles chargés en RAM (%s) :%b\n' "${BOLD}${CYAN}" "${OLLAMA_URL}" "${NC}"
+    local output
+    output="$(curl -fsS --max-time 5 "${OLLAMA_URL}/api/ps" \
+        | jq -r 'if (.models | length) == 0 then "Aucun modèle chargé en RAM actuellement." else .models[] | "  • \(.name)  |  RAM: \((.size / 1048576) | floor) Mo  |  Expire: \(.expires_at)" end')"
+    printf '%s\n\n' "${output}"
+}
+
+pull_model() {
+    if ! check_api; then
+        log_error "API Ollama inaccessible sur ${OLLAMA_URL}."
+        return 1
+    fi
+
+    printf '\n%bExemples : qwen2.5-coder:3b  |  qwen2.5-coder:7b  |  llama3.1:8b%b\n' "${DIM}" "${NC}"
+    local target_model
+    read -e -r -p "Nom du modèle à télécharger (vide pour annuler) : " target_model
+    if [[ -z "${target_model}" ]]; then
+        return 0
+    fi
+
+    log_info "Téléchargement de ${target_model} sur ${OLLAMA_URL}..."
+    local pull_payload
+    pull_payload="$(jq -n --arg name "${target_model}" '{name: $name, stream: true}')"
+
+    if ! curl -fsS -N "${OLLAMA_URL}/api/pull" \
+        -H "Content-Type: application/json" \
+        -d "${pull_payload}" \
+        | jq -r --unbuffered 'if (.total // 0) > 0 and (.completed // 0) > 0 then "\(.status) (\((.completed * 100 / .total) | floor)%)" else (.status // .error // empty) end'; then
+        log_error "Échec du téléchargement de ${target_model}."
+        return 1
+    fi
+    log_ok "Téléchargement terminé : ${target_model}"
+}
+
+# ------------------------------------------------------------------------------
+# Actions Fichiers & Commandes locales (workflow type agent CLI)
+# ------------------------------------------------------------------------------
+analyze_file() {
+    local filepath="${1:-}"
+    if [[ -z "${filepath}" ]]; then
+        read -e -r -p "Chemin du fichier à analyser : " filepath
+    fi
+    filepath="${filepath/#\~/$HOME}"
+
+    if [[ -z "${filepath}" ]]; then
+        return 0
+    fi
+    if [[ ! -f "${filepath}" || ! -r "${filepath}" ]]; then
+        log_error "Fichier introuvable ou illisible : ${filepath}"
+        return 1
+    fi
+
+    local question
+    read -e -r -p "Consigne (Entrée = audit complet) : " question
+    if [[ -z "${question}" ]]; then
+        question="Analyse ce fichier, explique ce qu'il fait et identifie les erreurs ou améliorations possibles."
+    fi
+
+    {
+        printf '%s\n\nFichier (%s) :\n' "${question}" "${filepath}"
+        cat "${filepath}"
+    } > "${INPUT_FILE}"
+
+    send_chat_from_file "${INPUT_FILE}"
+}
+
+run_and_analyze_cmd() {
+    local shell_cmd="${1:-}"
+    if [[ -z "${shell_cmd}" ]]; then
+        read -e -r -p "Commande shell à exécuter : " shell_cmd
+    fi
+    if [[ -z "${shell_cmd}" ]]; then
+        return 0
+    fi
+
+    log_info "Exécution locale : ${shell_cmd}"
+    local cmd_out="${TMP_DIR}/cmd_output.txt"
+    bash -c "${shell_cmd}" > "${cmd_out}" 2>&1 || true
+
+    printf '%b--- Sortie de la commande ---%b\n' "${DIM}" "${NC}"
+    cat "${cmd_out}"
+    printf '%b-----------------------------%b\n' "${DIM}" "${NC}"
+
+    local confirm
+    read -e -r -p "Envoyer cette sortie à ${MODEL} ? [O/n] : " confirm
+    if [[ "${confirm,,}" == "n" ]]; then
+        return 0
+    fi
+
+    local question
+    read -e -r -p "Question sur cette sortie (Entrée = analyse) : " question
+    if [[ -z "${question}" ]]; then
+        question="Analyse cette sortie de commande, identifie les anomalies éventuelles et propose les actions correctives."
+    fi
+
+    {
+        printf '%s\n\nCommande exécutée : %s\nSortie :\n' "${question}" "${shell_cmd}"
+        cat "${cmd_out}"
+    } > "${INPUT_FILE}"
+
+    send_chat_from_file "${INPUT_FILE}"
+}
+
+# ------------------------------------------------------------------------------
+# Sous-menu LXC & Stack Docker
+# ------------------------------------------------------------------------------
+lxc_menu() {
+    if [[ "${USE_LXC}" != "1" ]]; then
+        log_warn "Gestion LXC désactivée (USE_LXC=0)."
+        return 1
+    fi
+    if [[ "${LXC_READY}" -ne 1 ]]; then
+        log_error "Commandes LXC manquantes : ${MISSING_LXC[*]}. Installe le paquet lxc pour utiliser ce menu."
+        return 1
+    fi
+
+    while true; do
+        printf '\n%b┌── Gestion LXC (%s) ──────────────────────────────────────┐%b\n' "${CYAN}" "${LXC_NAME}" "${NC}"
+        printf '  %b[1]%b Démarrer le conteneur (%s)\n' "${GREEN}" "${NC}" "${LXC_NAME}"
+        printf '  %b[2]%b Arrêter le conteneur (économie RAM/batterie)\n' "${YELLOW}" "${NC}"
+        printf '  %b[3]%b État, IP et consommation RAM du conteneur\n' "${CYAN}" "${NC}"
+        printf '  %b[4]%b Mettre à jour la stack Docker (Ollama + Open WebUI)\n' "${CYAN}" "${NC}"
+        printf '  %b[5]%b Recompiler le modèle sysadmin depuis Modelfile.sysadmin\n' "${CYAN}" "${NC}"
+        printf '  %b[6]%b Ouvrir un shell root dans %s (lxc-attach)\n' "${BLUE}" "${NC}" "${LXC_NAME}"
+        printf '  %b[7]%b Changer le nom du conteneur LXC cible\n' "${DIM}" "${NC}"
+        printf '  %b[0]%b Retour au chat\n\n' "${DIM}" "${NC}"
+
+        local choice
+        read -e -r -p "Action LXC : " choice
+        case "${choice}" in
+            1)
+                log_info "Démarrage de ${LXC_NAME}..."
+                if sudo lxc-start -n "${LXC_NAME}"; then
+                    sleep 2
+                    log_ok "Conteneur ${LXC_NAME} démarré."
+                else
+                    log_error "Échec du démarrage de ${LXC_NAME}."
+                fi
+                ;;
+            2)
+                log_info "Arrêt de ${LXC_NAME}..."
+                if sudo lxc-stop -n "${LXC_NAME}"; then
+                    log_ok "Conteneur ${LXC_NAME} arrêté."
+                else
+                    log_error "Échec de l'arrêt de ${LXC_NAME}."
+                fi
+                ;;
+            3)
+                sudo lxc-ls -f
+                printf '\n'
+                sudo lxc-info -n "${LXC_NAME}" || true
+                ;;
+            4)
+                log_info "Mise à jour de la stack /opt/ai-stack dans ${LXC_NAME}..."
+                if sudo lxc-attach -n "${LXC_NAME}" -- bash -c "cd /opt/ai-stack && docker compose pull && docker compose up -d"; then
+                    log_ok "Stack Docker mise à jour."
+                else
+                    log_error "Échec de la mise à jour Docker Compose."
+                fi
+                ;;
+            5)
+                log_info "Recompilation du modèle sysadmin dans ${LXC_NAME}..."
+                if sudo lxc-attach -n "${LXC_NAME}" -- bash -c "docker cp /opt/ai-stack/Modelfile.sysadmin ollama:/tmp/Modelfile.sysadmin && docker exec ollama ollama create sysadmin -f /tmp/Modelfile.sysadmin"; then
+                    log_ok "Modèle sysadmin recompilé."
+                else
+                    log_error "Échec de la recompilation de sysadmin."
+                fi
+                ;;
+            6)
+                log_info "Ouverture d'un shell dans ${LXC_NAME} (tape 'exit' pour revenir)..."
+                sudo lxc-attach -n "${LXC_NAME}" || true
+                ;;
+            7)
+                local new_lxc
+                read -e -r -p "Nouveau nom de conteneur LXC [${LXC_NAME}] : " new_lxc
+                if [[ -n "${new_lxc}" ]]; then
+                    LXC_NAME="${new_lxc}"
+                    save_config
+                    log_ok "Conteneur LXC cible mis à jour : ${LXC_NAME}"
+                fi
+                ;;
+            0|"")
+                return 0
+                ;;
+            *)
+                log_warn "Choix inconnu : ${choice}"
+                ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
+# Menu principal numéroté (/menu)
+# ------------------------------------------------------------------------------
+show_menu() {
+    printf '\n%b┌── Menu Principal AI-CLI ──────────────────────────────────────┐%b\n' "${CYAN}" "${NC}"
+    printf '  %b[1]%b Choisir le modèle actif       (actuel : %s)\n' "${GREEN}" "${NC}" "${MODEL}"
+    printf '  %b[2]%b Changer l'\''IP / URL Ollama     (actuel : %s)\n' "${GREEN}" "${NC}" "${OLLAMA_URL}"
+    printf '  %b[3]%b Analyser un fichier local     (/file)\n' "${CYAN}" "${NC}"
+    printf '  %b[4]%b Exécuter & analyser une cmd   (/cmd)\n' "${CYAN}" "${NC}"
+    printf '  %b[5]%b Voir les modèles en RAM       (/ps)\n' "${CYAN}" "${NC}"
+    printf '  %b[6]%b Télécharger un modèle         (/pull)\n' "${CYAN}" "${NC}"
+    if [[ "${USE_LXC}" == "1" ]]; then
+        printf '  %b[7]%b Gestion du conteneur LXC      (/lxc)\n' "${YELLOW}" "${NC}"
+        printf '  %b[8]%b Réinitialiser la conversation (/clear)\n' "${DIM}" "${NC}"
+        printf '  %b[9]%b Manuel d'\''utilisation complet  (/help)\n' "${CYAN}" "${NC}"
+    else
+        printf '  %b[7]%b Réinitialiser la conversation (/clear)\n' "${DIM}" "${NC}"
+        printf '  %b[8]%b Manuel d'\''utilisation complet  (/help)\n' "${CYAN}" "${NC}"
+    fi
+    printf '  %b[0]%b Retour au chat\n\n' "${DIM}" "${NC}"
+
+    local choice
+    read -e -r -p "Sélection : " choice
+    if [[ "${USE_LXC}" == "1" ]]; then
+        case "${choice}" in
+            1) select_model ;;
+            2) change_ip ;;
+            3) analyze_file ;;
+            4) run_and_analyze_cmd ;;
+            5) show_loaded_models ;;
+            6) pull_model ;;
+            7) lxc_menu ;;
+            8)
+                echo "[]" > "${HISTORY_FILE}"
+                clear
+                draw_header
+                log_ok "Historique de conversation réinitialisé."
+                ;;
+            9) show_help ;;
+            0|"") return 0 ;;
+            *) log_warn "Choix invalide : ${choice}" ;;
+        esac
+    else
+        case "${choice}" in
+            1) select_model ;;
+            2) change_ip ;;
+            3) analyze_file ;;
+            4) run_and_analyze_cmd ;;
+            5) show_loaded_models ;;
+            6) pull_model ;;
+            7)
+                echo "[]" > "${HISTORY_FILE}"
+                clear
+                draw_header
+                log_ok "Historique de conversation réinitialisé."
+                ;;
+            8) show_help ;;
+            0|"") return 0 ;;
+            *) log_warn "Choix invalide : ${choice}" ;;
+        esac
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Moteur de chat avec historique (/api/chat)
+# ------------------------------------------------------------------------------
+send_chat_from_file() {
+    local prompt_file="$1"
+
+    if ! check_api; then
+        if [[ "${USE_LXC}" == "1" ]]; then
+            log_error "API Ollama inaccessible sur ${OLLAMA_URL}. Tape /lxc pour démarrer le conteneur ou /ip pour changer l'adresse."
+        else
+            log_error "API Ollama inaccessible sur ${OLLAMA_URL}. Tape /ip pour changer l'adresse ou vérifie le serveur Ollama."
+        fi
+        return 1
+    fi
+
+    jq --arg role "user" --rawfile content "${prompt_file}" \
+        '. + [{role: $role, content: $content}]' "${HISTORY_FILE}" > "${HISTORY_FILE}.tmp" \
+        && mv "${HISTORY_FILE}.tmp" "${HISTORY_FILE}"
+
+    jq -n --arg model "${MODEL}" --slurpfile messages "${HISTORY_FILE}" \
+        '{model: $model, messages: $messages[0], stream: true}' > "${PAYLOAD_FILE}"
+
+    : > "${REPLY_FILE}"
+    printf '\n%b%s ›%b\n' "${BOLD}${GREEN}" "${MODEL}" "${NC}"
+
+    if ! curl -fsS -N "${OLLAMA_URL}/api/chat" \
+        -H "Content-Type: application/json" \
+        -d @"${PAYLOAD_FILE}" \
+        | jq -j --unbuffered 'if .error then "\n[ERROR OLLAMA] \(.error)\n" else (.message.content // empty) end' \
+        | tee "${REPLY_FILE}"; then
+        printf '\n'
+        log_error "Erreur lors de la requête vers ${OLLAMA_URL} (modèle : ${MODEL})."
+        return 1
+    fi
+
+    printf '\n\n'
+
+    if [[ -s "${REPLY_FILE}" ]]; then
+        jq --arg role "assistant" --rawfile content "${REPLY_FILE}" \
+            '. + [{role: $role, content: $content}]' "${HISTORY_FILE}" > "${HISTORY_FILE}.tmp" \
+            && mv "${HISTORY_FILE}.tmp" "${HISTORY_FILE}"
+    fi
+    write_log "INFO" "Échange chat réussi (modèle=${MODEL}, url=${OLLAMA_URL})"
+}
+
+# ------------------------------------------------------------------------------
+# Mode interactif (REPL + commandes slash)
+# ------------------------------------------------------------------------------
+interactive_loop() {
+    clear
+    draw_header
+    echo "bonjour ${USER:-$(id -un)} !"
+
+    while true; do
+        local user_input=""
+        if ! read -e -r -p "[${MODEL}] > " user_input; then
+            printf '\n'
+            break
+        fi
+
+        [[ -z "${user_input}" ]] && continue
+
+        case "${user_input}" in
+            /quit|/exit|/q)
+                log_info "Fermeture de AI-CLI."
+                break
+                ;;
+            /help|/h|/man)
+                show_help
+                ;;
+            /menu|/m)
+                show_menu
+                ;;
+            /model)
+                select_model
+                ;;
+            /ip)
+                change_ip
+                ;;
+            /ps)
+                show_loaded_models
+                ;;
+            /pull)
+                pull_model
+                ;;
+            /lxc)
+                if [[ "${USE_LXC}" == "1" ]]; then
+                    lxc_menu
+                else
+                    log_warn "Gestion LXC désactivée (USE_LXC=0). Tape /help ou /menu."
+                fi
+                ;;
+            /clear|/c)
+                echo "[]" > "${HISTORY_FILE}"
+                clear
+                draw_header
+                log_ok "Conversation réinitialisée."
+                ;;
+            /file)
+                analyze_file
+                ;;
+            /file\ *)
+                analyze_file "${user_input#/file }"
+                ;;
+            /cmd)
+                run_and_analyze_cmd
+                ;;
+            /cmd\ *)
+                run_and_analyze_cmd "${user_input#/cmd }"
+                ;;
+            /*)
+                log_warn "Commande inconnue : ${user_input}. Tape /help ou /menu."
+                ;;
+            *)
+                printf '%s' "${user_input}" > "${INPUT_FILE}"
+                send_chat_from_file "${INPUT_FILE}"
+                ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
+# Mode one-shot & pipe (compatibilité directe en ligne de commande)
+# ------------------------------------------------------------------------------
+run_oneshot() {
+    local prompt_arg="$*"
+    local stdin_data=""
+
+    if [[ ! -t 0 ]]; then
+        stdin_data="$(cat)"
+    fi
+
+    if [[ -n "${stdin_data}" && -n "${prompt_arg}" ]]; then
+        printf '%s\n\nContenu fourni :\n%s' "${prompt_arg}" "${stdin_data}" > "${INPUT_FILE}"
+    elif [[ -n "${stdin_data}" ]]; then
+        printf '%s' "${stdin_data}" > "${INPUT_FILE}"
+    else
+        printf '%s' "${prompt_arg}" > "${INPUT_FILE}"
+    fi
+
+    if ! check_api; then
+        if [[ "${USE_LXC}" == "1" ]]; then
+            log_error "API Ollama inaccessible sur ${OLLAMA_URL}. Démarre le LXC : sudo lxc-start -n ${LXC_NAME}"
+        else
+            log_error "API Ollama inaccessible sur ${OLLAMA_URL}. Vérifie que le serveur Ollama est démarré."
+        fi
+        exit 1
+    fi
+
+    jq -n --arg model "${MODEL}" --rawfile prompt "${INPUT_FILE}" \
+        '{model: $model, prompt: $prompt, stream: true}' > "${PAYLOAD_FILE}"
+
+    if ! curl -fsS -N "${OLLAMA_URL}/api/generate" \
+        -H "Content-Type: application/json" \
+        -d @"${PAYLOAD_FILE}" \
+        | jq -j --unbuffered 'if .error then "\n[ERROR OLLAMA] \(.error)\n" else (.response // empty) end'; then
+        printf '\n'
+        log_error "Échec de la requête one-shot vers ${OLLAMA_URL}."
+        exit 1
+    fi
+    printf '\n'
+}
+
+# ------------------------------------------------------------------------------
+# Point d'entrée
+# ------------------------------------------------------------------------------
+main() {
+    load_config
+
+    if [[ $# -eq 1 && ( "$1" == "-h" || "$1" == "--help" ) && -t 0 ]]; then
+        show_help
+        exit 0
+    fi
+
+    if [[ $# -gt 0 || ! -t 0 ]]; then
+        run_oneshot "$@"
+    else
+        interactive_loop
+    fi
+}
+
+main "$@"
