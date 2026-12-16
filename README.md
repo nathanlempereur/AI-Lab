@@ -12,19 +12,31 @@
 
 Bienvenue sur **AI-Lab** !
 
-**AI-Lab** est une solution complète pour héberger **sa propre IA en local** : un script d'installation automatisé (`install-ai-ollama.sh`) qui déploie un serveur **Ollama + Open WebUI** sous **Docker Compose** (idéalement dans un conteneur **LXC**), accompagné d'**AI-CLI** (`ai`), un client en ligne de commande en **Bash pur** pour discuter avec ce serveur, analyser des logs, des fichiers ou des commandes directement depuis le terminal.
+**AI-Lab** est une solution complète pour héberger **sa propre IA en local** : un script d'installation automatisé (`server/install-ai-ollama.sh`) qui déploie un serveur **Ollama + Open WebUI** sous **Docker Compose** (idéalement dans un conteneur **LXC**), accompagné d'**AI-CLI** (`client/ai`, installé via `client/install-client-cli.sh`), un client en ligne de commande en **Bash pur** pour discuter avec ce serveur, analyser des logs, des fichiers ou des commandes directement depuis le terminal.
 
 ---
 
 ## Présentation
 
-Le dépôt se compose de trois scripts :
+Le dépôt se compose de quatre scripts répartis en deux dossiers (`server/` et `client/`) :
 
-| Composant                 | Où ?                                              | Rôle                                                                                                                                                                                      |
-| :------------------------ | :------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install-ai-ollama.sh`    | Sur le **serveur IA** (LXC / VM / machine dédiée) | Installe les prérequis, Docker + Compose, génère la stack `/opt/ai-stack`, télécharge les modèles (ultra-légers, légers 1B/1.5B, embedding et 7B/8B) puis rédige `/root/OLLAMA-GUIDE.txt` |
-| `ai` (AI-CLI)             | Sur ton **poste client** (ou le serveur)          | Interface terminal interactive et one-shot pour discuter avec Ollama, analyser fichiers/commandes et piloter le conteneur LXC                                                             |
-| `uninstall-client-cli.sh` | Sur ton **poste client**                          | Désinstalle `/usr/local/bin/ai`, sa configuration (`~/.config/ai-cli/config`) et son journal (`~/.local/share/ai-cli/ai-cli.log`)                                                         |
+| Composant                        | Où ?                                              | Rôle                                                                                                                                                                                                             |
+| :------------------------------- | :------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/install-ai-ollama.sh`    | Sur le **serveur IA** (LXC / VM / machine dédiée) | Installe les prérequis, Docker + Compose, génère la stack `/opt/ai-stack`, télécharge les modèles (ultra-légers, légers 1B/1.5B, embedding et 7B/8B) puis rédige `/root/OLLAMA-GUIDE.txt`                        |
+| `client/ai` (AI-CLI)             | Sur ton **poste client** (ou le serveur)          | Interface terminal interactive et one-shot pour discuter avec Ollama, analyser fichiers/commandes et piloter le conteneur LXC (optionnel via `USE_LXC=1`)                                                        |
+| `client/install-client-cli.sh`   | Sur ton **poste client**                          | Installe `ai` dans `/usr/local/bin/ai` (en `root` / `sudo`), le rend exécutable et affiche le récapitulatif de prise en main                                                                                     |
+| `client/uninstall-client-cli.sh` | Sur ton **poste client**                          | Désinstalle `/usr/local/bin/ai`, sa configuration (`~/.config/ai-cli/config` et `/home/*/.config/ai-cli/config`) et son journal (`~/.local/share/ai-cli/ai-cli.log` et `/home/*/.local/share/ai-cli/ai-cli.log`) (en `root` / `sudo`) |
+
+```text
+AI-Lab/
+├── server/
+│   └── install-ai-ollama.sh      # Déploiement du serveur Ollama + Open WebUI
+├── client/
+│   ├── ai                        # Client CLI AI-CLI
+│   ├── install-client-cli.sh     # Installation de ai dans /usr/local/bin/ai
+│   └── uninstall-client-cli.sh   # Désinstallation de ai, config et logs
+└── README.md
+```
 
 Le tout est **libre**, **sans dépendance lourde**, **100 % local** (aucune donnée envoyée sur Internet) et **personnalisable**.
 
@@ -57,7 +69,7 @@ Le tout est **libre**, **sans dépendance lourde**, **100 % local** (aucune donn
 
 ## Fonctionnalités
 
-### 1. Installateur serveur (`install-ai-ollama.sh`)
+### 1. Installateur serveur (`server/install-ai-ollama.sh`)
 
 - **Interface terminal soignée**
   - Bannière d'accueil affichant les répertoires cibles et les ressources détectées (CPU et RAM)
@@ -82,13 +94,13 @@ Le tout est **libre**, **sans dépendance lourde**, **100 % local** (aucune donn
 - **Documentation générée dans `/root`**
   - Création automatique de `/root/OLLAMA-GUIDE.txt` (`chmod 600`) avec l'IP détectée du serveur, les URL d'accès, l'explication de chaque répertoire, les commandes Docker / Ollama et la prise en main d'Open WebUI et du client `ai`
 
-### 2. Client AI-CLI (`ai`)
+### 2. Client AI-CLI (`client/ai`)
 
 - **Mode interactif (REPL)** : historique de conversation actif (`/api/chat`), affichage en streaming et commandes `/slash`.
 - **Mode One-Shot & Pipes** : utilisable directement dans un pipeline Bash (`journalctl | ai "..."`, redirection `< fichier`).
 - **Sélection dynamique** : changement de modèle Ollama (`/model`) et d'adresse IP/URL serveur (`/ip`) avec sauvegarde persistante dans `~/.config/ai-cli/config`.
 - **Analyse locale** : lecture de fichiers (`/file`) et exécution de commandes shell avec envoi de la sortie à l'IA (`/cmd`).
-- **Pilotage LXC intégré** : sous-menu dédié (`/lxc`) pour démarrer/arrêter le conteneur, consulter son état/RAM, mettre à jour la stack Docker, recompiler un `Modelfile` ou ouvrir un shell root.
+- **Pilotage LXC intégré** : sous-menu dédié (`/lxc`) pour démarrer/arrêter le conteneur, consulter son état/RAM, mettre à jour la stack Docker, recompiler un `Modelfile` ou ouvrir un shell root (optionnel et masqué par défaut avec `USE_LXC=0`, activable en passant `USE_LXC=1` dans le script `ai`).
 - **Vérification des prérequis** : contrôle automatique des dépendances au démarrage (`curl`, `jq`, etc.) avec commande d'installation adaptée (`pacman`, `apt-get`, `dnf`).
 
 ---
@@ -150,12 +162,13 @@ git clone https://github.com/nathanlempereur/AI-Lab.git
 cd AI-Lab
 ```
 
-> Sans `git`, il suffit de copier `install-ai-ollama.sh` (et `ai` si tu veux aussi la commande sur le serveur) :
-> `scp install-ai-ollama.sh ai root@10.0.3.50:/root/`
+> Sans `git`, il suffit de copier `server/install-ai-ollama.sh` (et `client/ai` si tu veux aussi la commande sur le serveur) :
+> `scp server/install-ai-ollama.sh client/ai root@10.0.3.50:/root/`
 
 ### 2. Lancement
 
 ```bash
+cd server
 chmod +x install-ai-ollama.sh
 sudo ./install-ai-ollama.sh
 ```
@@ -264,7 +277,7 @@ less /root/OLLAMA-GUIDE.txt
 
 ## Configuration de la stack (`/opt/ai-stack/docker-compose.yml`)
 
-La stack générée par `install-ai-ollama.sh` configure les variables suivantes directement dans `/opt/ai-stack/docker-compose.yml` :
+La stack générée par `server/install-ai-ollama.sh` configure les variables suivantes directement dans `/opt/ai-stack/docker-compose.yml` :
 
 | Service      | Variable               | Valeur par défaut     | Rôle                                                   |
 | :----------- | :--------------------- | :-------------------- | :----------------------------------------------------- |
@@ -300,7 +313,7 @@ Administration : _Avatar → Panneau d'administration → Paramètres_ (connexio
 
 Sur ton poste client (ou sur le serveur) :
 
-1. Renseigne les variables par défaut en haut du fichier `ai` (par défaut `MODEL=""` est vide et `LXC_NAME="[nom du conteneurs]"` est un texte indicatif) :
+1. Renseigne les variables par défaut en haut du fichier `client/ai` (ou `/usr/local/bin/ai` une fois installé). Par défaut dans `client/ai`, `OLLAMA_URL="http://10.0.3.50:11434"`, `MODEL=""` est vide, `USE_LXC=0` (masque `/lxc` par défaut ; passer à `1` pour un serveur LXC) et `LXC_NAME="[nom du conteneurs]"` est un texte indicatif :
 
 ```bash
 OLLAMA_URL="http://10.0.3.50:11434"
@@ -309,11 +322,12 @@ USE_LXC=1   # 1 = serveur LXC (active /lxc), 0 = autre serveur (masque /lxc)
 LXC_NAME="ai-lab"
 ```
 
-2. Installe la commande dans `/usr/local/bin/ai` :
+2. Installe la commande dans `/usr/local/bin/ai` (le script déplace `ai` vers `/usr/local/bin/ai`, lui donne les droits d'exécution et affiche l'aide de démarrage) :
 
 ```bash
-cd client/
-bash install-client-cli.sh
+cd client
+chmod +x install-client-cli.sh
+sudo ./install-client-cli.sh
 ```
 
 3. Vérifie l'installation :
@@ -322,7 +336,7 @@ bash install-client-cli.sh
 ai --help
 ```
 
-> Tu peux aussi définir ou modifier ces paramètres au premier lancement depuis l'interface interactive avec `/model`, `/ip` et `/lxc` (`[7]`) — ils sont sauvegardés dans `~/.config/ai-cli/config`.
+> Tu peux aussi définir ou modifier `OLLAMA_URL`, `MODEL` et `LXC_NAME` au premier lancement depuis l'interface interactive avec `/model`, `/ip` et `/lxc` (`[7]`) — ils sont sauvegardés dans `~/.config/ai-cli/config` (en revanche, `USE_LXC` se configure directement en haut de `/usr/local/bin/ai`).
 
 _(Optionnel)_ Pour utiliser la commande `ia`, ajoute un alias dans ton `~/.bashrc` ou `~/.zshrc` :
 
@@ -353,12 +367,14 @@ ai
 | `/cmd [commande]` | —             | Exécute une commande shell et propose d'envoyer la sortie à l'IA   |
 | `/ps`             | —             | Affiche les modèles actuellement chargés en RAM et leur expiration |
 | `/pull`           | —             | Télécharge un nouveau modèle directement sur le serveur Ollama     |
-| `/lxc`            | —             | Ouvre le sous-menu d'administration du conteneur LXC               |
+| `/lxc`            | —             | Ouvre le sous-menu d'administration du conteneur LXC (nécessite `USE_LXC=1`) |
 | `/clear`          | `/c`          | Efface l'historique de la conversation et rafraîchit l'écran       |
 | `/help`           | `/h`, `/man`  | Affiche le manuel d'utilisation complet                            |
 | `/quit`           | `/exit`, `/q` | Quitte proprement l'application                                    |
 
 #### Sous-menu `/lxc`
+
+> Masqué par défaut (`USE_LXC=0`), ce sous-menu est disponible lorsque `USE_LXC=1` est défini en haut de `/usr/local/bin/ai`.
 
 |     Choix     | Action                                                                                          |
 | :-----------: | :---------------------------------------------------------------------------------------------- |
@@ -464,11 +480,12 @@ rm -rf /opt/ai-stack /root/OLLAMA-GUIDE.txt
 **Client AI-CLI :**
 
 ```bash
+cd client
 chmod +x uninstall-client-cli.sh
-./uninstall-client-cli.sh
+sudo ./uninstall-client-cli.sh
 ```
 
-Ce script supprime `/usr/local/bin/ai`, `~/.config/ai-cli/config` et `~/.local/share/ai-cli/ai-cli.log`.
+Ce script supprime `/usr/local/bin/ai`, ainsi que la configuration et les logs (`~/.config/ai-cli/config`, `~/.local/share/ai-cli/ai-cli.log`, et pour l'ensemble des utilisateurs dans `/home/*/`).
 
 ---
 
@@ -510,7 +527,7 @@ L'utilisation de cet outil est optimisée pour :
 
 - **Serveur** : Linux avec gestionnaire de paquets APT (Debian / Ubuntu et dérivées), en bare-metal, VM ou conteneur LXC (nesting activé).
 - **Client AI-CLI** : toute distribution Linux avec Bash 4+, `curl` et `jq` (Arch, Debian, Ubuntu, Fedora...).
-- **Droits** : accès `root` ou `sudo` obligatoire pour l'installation du serveur.
+- **Droits** : accès `root` ou `sudo` obligatoire pour l'installation du serveur ainsi que pour l'installation et la désinstallation du client AI-CLI (le client `ai` fonctionne ensuite en utilisateur standard, sauf pour les actions `/lxc`).
 
 ---
 
