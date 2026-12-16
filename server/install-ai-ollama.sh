@@ -461,4 +461,4 @@ printf '%b│%b    2. Configurer "ai" : %-44s %b│%b\n' "${GREEN}" "${NC}" "OLL
 printf '%b│%b    3. Installer "ai"  : %-44s %b│%b\n' "${GREEN}" "${NC}" "sudo install -m 755 ai /usr/local/bin/ai" "${GREEN}" "${NC}"
 printf '%b└──────────────────────────────────────────────────────────────────────┘%b\n\n' "${GREEN}" "${NC}"
 
-echo "modifiez les premières variables dans ia avant de le déployer !"
+echo "Executez le scripts install-client-cli.sh dans /client !"

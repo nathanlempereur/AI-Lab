@@ -20,11 +20,11 @@ Bienvenue sur **AI-Lab** !
 
 Le dépôt se compose de trois scripts :
 
-| Composant | Où ? | Rôle |
-| :--- | :--- | :--- |
-| `install-ai-ollama.sh` | Sur le **serveur IA** (LXC / VM / machine dédiée) | Installe les prérequis, Docker + Compose, génère la stack `/opt/ai-stack`, télécharge les modèles (ultra-légers, légers 1B/1.5B, embedding et 7B/8B) puis rédige `/root/OLLAMA-GUIDE.txt` |
-| `ai` (AI-CLI) | Sur ton **poste client** (ou le serveur) | Interface terminal interactive et one-shot pour discuter avec Ollama, analyser fichiers/commandes et piloter le conteneur LXC |
-| `uninstall-client-cli.sh` | Sur ton **poste client** | Désinstalle `/usr/local/bin/ai`, sa configuration (`~/.config/ai-cli/config`) et son journal (`~/.local/share/ai-cli/ai-cli.log`) |
+| Composant                 | Où ?                                              | Rôle                                                                                                                                                                                      |
+| :------------------------ | :------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install-ai-ollama.sh`    | Sur le **serveur IA** (LXC / VM / machine dédiée) | Installe les prérequis, Docker + Compose, génère la stack `/opt/ai-stack`, télécharge les modèles (ultra-légers, légers 1B/1.5B, embedding et 7B/8B) puis rédige `/root/OLLAMA-GUIDE.txt` |
+| `ai` (AI-CLI)             | Sur ton **poste client** (ou le serveur)          | Interface terminal interactive et one-shot pour discuter avec Ollama, analyser fichiers/commandes et piloter le conteneur LXC                                                             |
+| `uninstall-client-cli.sh` | Sur ton **poste client**                          | Désinstalle `/usr/local/bin/ai`, sa configuration (`~/.config/ai-cli/config`) et son journal (`~/.local/share/ai-cli/ai-cli.log`)                                                         |
 
 Le tout est **libre**, **sans dépendance lourde**, **100 % local** (aucune donnée envoyée sur Internet) et **personnalisable**.
 
@@ -97,14 +97,14 @@ Le tout est **libre**, **sans dépendance lourde**, **100 % local** (aucune donn
 
 ### Serveur IA
 
-| Élément | Minimum | Conseillé |
-| :--- | :--- | :--- |
-| **OS** | Debian / Ubuntu (paquets APT) | Debian 12 / 13, Ubuntu 24.04 |
-| **Droits** | `root` (ou `sudo`) | — |
-| **RAM** | 1 Go (modèles ultra-légers `135m` / `0.5b`) | 8 Go et plus pour les modèles 7B / 8B |
-| **Disque** | 20 Go libres (images Docker + l'ensemble des modèles installés) | 30 Go et plus |
-| **CPU** | x86_64 ou arm64 | Support AVX2 |
-| **Réseau** | Accès Internet pendant l'installation | — |
+| Élément    | Minimum                                                         | Conseillé                             |
+| :--------- | :-------------------------------------------------------------- | :------------------------------------ |
+| **OS**     | Debian / Ubuntu (paquets APT)                                   | Debian 12 / 13, Ubuntu 24.04          |
+| **Droits** | `root` (ou `sudo`)                                              | —                                     |
+| **RAM**    | 1 Go (modèles ultra-légers `135m` / `0.5b`)                     | 8 Go et plus pour les modèles 7B / 8B |
+| **Disque** | 20 Go libres (images Docker + l'ensemble des modèles installés) | 30 Go et plus                         |
+| **CPU**    | x86_64 ou arm64                                                 | Support AVX2                          |
+| **Réseau** | Accès Internet pendant l'installation                           | —                                     |
 
 ### Spécificité LXC : activer le nesting
 
@@ -134,7 +134,7 @@ sudo lxc-stop -n ai-lab && sudo lxc-start -n ai-lab
 
 - **Bash** `>= 4.0`, `curl`, `jq`
 - Utilitaires POSIX standard (`mktemp`, `tee`, `date`, `clear`, `cat`, `mv`, `rm`)
-- *(Optionnel, pour `/lxc`)* `sudo` et les outils LXC (`lxc-start`, `lxc-stop`, `lxc-ls`, `lxc-info`, `lxc-attach`)
+- _(Optionnel, pour `/lxc`)_ `sudo` et les outils LXC (`lxc-start`, `lxc-stop`, `lxc-ls`, `lxc-info`, `lxc-attach`)
 
 ---
 
@@ -180,46 +180,46 @@ sudo ./install-ai-ollama.sh
 
 Ces modèles ont été choisis pour fonctionner de manière fluide même sur de très petites configurations (petite VM, conteneur LXC modeste, vieux CPU) :
 
-| Modèle | Poids approx. | Rôle |
-| :--- | :--- | :--- |
-| `smollm2:135m` | ~270 Mo | Ultra-léger, tourne sur quasiment toute machine (`< 512 Mo` RAM) |
-| `gemma3:270m` | ~290 Mo | Google Gemma 3 ultra-compact (`< 512 Mo` RAM) |
-| `qwen2.5:0.5b` | ~400 Mo | Très léger, rapide et efficace en français (`< 1 Go` RAM) |
-| `qwen2.5-coder:0.5b` | ~400 Mo | Très léger, spécialisé code, scripts et commandes système |
-| `tinyllama` | ~637 Mo | Classique 1.1B très léger et rapide sur CPU |
+| Modèle               | Poids approx. | Rôle                                                             |
+| :------------------- | :------------ | :--------------------------------------------------------------- |
+| `smollm2:135m`       | ~270 Mo       | Ultra-léger, tourne sur quasiment toute machine (`< 512 Mo` RAM) |
+| `gemma3:270m`        | ~290 Mo       | Google Gemma 3 ultra-compact (`< 512 Mo` RAM)                    |
+| `qwen2.5:0.5b`       | ~400 Mo       | Très léger, rapide et efficace en français (`< 1 Go` RAM)        |
+| `qwen2.5-coder:0.5b` | ~400 Mo       | Très léger, spécialisé code, scripts et commandes système        |
+| `tinyllama`          | ~637 Mo       | Classique 1.1B très léger et rapide sur CPU                      |
 
 ### Modèles légers polyvalents, code & raisonnement (`1 – 2 Go` RAM)
 
-| Modèle | Poids approx. | Rôle |
-| :--- | :--- | :--- |
-| `gemma3:1b` | ~815 Mo | Google Gemma 3 1B, bon équilibre légèreté / qualité |
-| `qwen2.5:1.5b` | ~986 Mo | Léger, polyvalent et très à l'aise en français |
-| `qwen2.5-coder:1.5b` | ~986 Mo | Assistant code et sysadmin léger |
-| `deepseek-r1:1.5b` | ~1,1 Go | Modèle de raisonnement léger |
-| `llama3.2:1b` | ~1,3 Go | Meta Llama 3.2 1B, rapide et pertinent |
+| Modèle               | Poids approx. | Rôle                                                |
+| :------------------- | :------------ | :-------------------------------------------------- |
+| `gemma3:1b`          | ~815 Mo       | Google Gemma 3 1B, bon équilibre légèreté / qualité |
+| `qwen2.5:1.5b`       | ~986 Mo       | Léger, polyvalent et très à l'aise en français      |
+| `qwen2.5-coder:1.5b` | ~986 Mo       | Assistant code et sysadmin léger                    |
+| `deepseek-r1:1.5b`   | ~1,1 Go       | Modèle de raisonnement léger                        |
+| `llama3.2:1b`        | ~1,3 Go       | Meta Llama 3.2 1B, rapide et pertinent              |
 
 ### Modèle d'embedding (RAG Open WebUI)
 
-| Modèle | Poids approx. | Rôle |
-| :--- | :--- | :--- |
-| `nomic-embed-text` | ~274 Mo | Modèle d'embedding utilisé par Open WebUI pour interroger des documents (RAG) |
+| Modèle             | Poids approx. | Rôle                                                                          |
+| :----------------- | :------------ | :---------------------------------------------------------------------------- |
+| `nomic-embed-text` | ~274 Mo       | Modèle d'embedding utilisé par Open WebUI pour interroger des documents (RAG) |
 
 ### Modèles avancés (`>= 8 Go` RAM)
 
-| Modèle | Poids approx. | Rôle |
-| :--- | :--- | :--- |
-| `qwen2.5-coder:7b` | ~4,7 Go | Assistant avancé pour le code et l'administration système |
-| `llama3.1:8b` | ~4,9 Go | Modèle généraliste polyvalent avancé |
+| Modèle             | Poids approx. | Rôle                                                      |
+| :----------------- | :------------ | :-------------------------------------------------------- |
+| `qwen2.5-coder:7b` | ~4,7 Go       | Assistant avancé pour le code et l'administration système |
+| `llama3.1:8b`      | ~4,9 Go       | Modèle généraliste polyvalent avancé                      |
 
 ### Repères selon ta RAM disponible
 
-| RAM libre | Modèles conseillés |
-| :--- | :--- |
-| `< 2 Go` | `smollm2:135m`, `gemma3:270m`, `qwen2.5:0.5b`, `qwen2.5-coder:0.5b`, `tinyllama` |
-| `2 – 4 Go` | `gemma3:1b`, `qwen2.5:1.5b`, `qwen2.5-coder:1.5b`, `deepseek-r1:1.5b`, `llama3.2:1b` |
-| `4 – 8 Go` | `qwen2.5:3b`, `llama3.2:3b`, `phi3:mini` |
-| `8 – 16 Go` | `qwen2.5-coder:7b`, `llama3.1:8b`, `mistral:7b` |
-| `> 16 Go / GPU` | `gemma3:12b`, `qwen2.5:14b`, `deepseek-r1:14b` |
+| RAM libre       | Modèles conseillés                                                                   |
+| :-------------- | :----------------------------------------------------------------------------------- |
+| `< 2 Go`        | `smollm2:135m`, `gemma3:270m`, `qwen2.5:0.5b`, `qwen2.5-coder:0.5b`, `tinyllama`     |
+| `2 – 4 Go`      | `gemma3:1b`, `qwen2.5:1.5b`, `qwen2.5-coder:1.5b`, `deepseek-r1:1.5b`, `llama3.2:1b` |
+| `4 – 8 Go`      | `qwen2.5:3b`, `llama3.2:3b`, `phi3:mini`                                             |
+| `8 – 16 Go`     | `qwen2.5-coder:7b`, `llama3.1:8b`, `mistral:7b`                                      |
+| `> 16 Go / GPU` | `gemma3:12b`, `qwen2.5:14b`, `deepseek-r1:14b`                                       |
 
 Pour ajouter un autre modèle à tout moment :
 
@@ -266,15 +266,15 @@ less /root/OLLAMA-GUIDE.txt
 
 La stack générée par `install-ai-ollama.sh` configure les variables suivantes directement dans `/opt/ai-stack/docker-compose.yml` :
 
-| Service | Variable | Valeur par défaut | Rôle |
-| :--- | :--- | :--- | :--- |
-| `ollama` | `OLLAMA_HOST` | `0.0.0.0:11434` | Écoute de l'API sur toutes les interfaces du conteneur |
-| `ollama` | `OLLAMA_KEEP_ALIVE` | `10m` | Durée de maintien d'un modèle en RAM (`-1` = infini) |
-| `ollama` | `OLLAMA_NUM_PARALLEL` | `1` | Nombre de requêtes traitées en parallèle |
-| `open-webui` | `OLLAMA_BASE_URL` | `http://ollama:11434` | URL interne vers le conteneur Ollama |
-| `open-webui` | `RAG_EMBEDDING_ENGINE` | `ollama` | Moteur utilisé pour l'indexation de documents |
-| `open-webui` | `RAG_EMBEDDING_MODEL` | `nomic-embed-text` | Modèle d'embedding pour le RAG |
-| `open-webui` | `WEBUI_AUTH` | `true` | Authentification obligatoire sur l'interface web |
+| Service      | Variable               | Valeur par défaut     | Rôle                                                   |
+| :----------- | :--------------------- | :-------------------- | :----------------------------------------------------- |
+| `ollama`     | `OLLAMA_HOST`          | `0.0.0.0:11434`       | Écoute de l'API sur toutes les interfaces du conteneur |
+| `ollama`     | `OLLAMA_KEEP_ALIVE`    | `10m`                 | Durée de maintien d'un modèle en RAM (`-1` = infini)   |
+| `ollama`     | `OLLAMA_NUM_PARALLEL`  | `1`                   | Nombre de requêtes traitées en parallèle               |
+| `open-webui` | `OLLAMA_BASE_URL`      | `http://ollama:11434` | URL interne vers le conteneur Ollama                   |
+| `open-webui` | `RAG_EMBEDDING_ENGINE` | `ollama`              | Moteur utilisé pour l'indexation de documents          |
+| `open-webui` | `RAG_EMBEDDING_MODEL`  | `nomic-embed-text`    | Modèle d'embedding pour le RAG                         |
+| `open-webui` | `WEBUI_AUTH`           | `true`                | Authentification obligatoire sur l'interface web       |
 
 Pour modifier un paramètre (ou restreindre un port publié à une IP précise, ex. `127.0.0.1:11434:11434`) :
 
@@ -292,7 +292,7 @@ cd /opt/ai-stack && docker compose up -d
 3. Choisis un modèle (`qwen2.5:0.5b`, `smollm2:135m`, etc.) en haut de la conversation.
 4. Glisse un fichier PDF / TXT dans le chat pour l'interroger (RAG via `nomic-embed-text`).
 
-Administration : *Avatar → Panneau d'administration → Paramètres* (connexions, modèles, utilisateurs).
+Administration : _Avatar → Panneau d'administration → Paramètres_ (connexions, modèles, utilisateurs).
 
 ---
 
@@ -312,7 +312,8 @@ LXC_NAME="ai-lab"
 2. Installe la commande dans `/usr/local/bin/ai` :
 
 ```bash
-sudo install -m 755 ai /usr/local/bin/ai
+cd client/
+bash install-client-cli.sh
 ```
 
 3. Vérifie l'installation :
@@ -323,7 +324,7 @@ ai --help
 
 > Tu peux aussi définir ou modifier ces paramètres au premier lancement depuis l'interface interactive avec `/model`, `/ip` et `/lxc` (`[7]`) — ils sont sauvegardés dans `~/.config/ai-cli/config`.
 
-*(Optionnel)* Pour utiliser la commande `ia`, ajoute un alias dans ton `~/.bashrc` ou `~/.zshrc` :
+_(Optionnel)_ Pour utiliser la commande `ia`, ajoute un alias dans ton `~/.bashrc` ou `~/.zshrc` :
 
 ```bash
 alias ia="ai"
@@ -343,29 +344,29 @@ ai
 
 #### Commandes internes disponibles
 
-| Commande | Alias | Description |
-| :--- | :--- | :--- |
-| `/menu` | `/m` | Ouvre le menu principal numéroté |
-| `/model` | — | Liste les modèles Ollama et change le modèle actif |
-| `/ip` | — | Modifie l'IP ou l'URL du serveur Ollama (port `11434` par défaut) |
-| `/file [chemin]` | — | Charge un fichier local (script, config, log) pour analyse |
-| `/cmd [commande]` | — | Exécute une commande shell et propose d'envoyer la sortie à l'IA |
-| `/ps` | — | Affiche les modèles actuellement chargés en RAM et leur expiration |
-| `/pull` | — | Télécharge un nouveau modèle directement sur le serveur Ollama |
-| `/lxc` | — | Ouvre le sous-menu d'administration du conteneur LXC |
-| `/clear` | `/c` | Efface l'historique de la conversation et rafraîchit l'écran |
-| `/help` | `/h`, `/man` | Affiche le manuel d'utilisation complet |
-| `/quit` | `/exit`, `/q` | Quitte proprement l'application |
+| Commande          | Alias         | Description                                                        |
+| :---------------- | :------------ | :----------------------------------------------------------------- |
+| `/menu`           | `/m`          | Ouvre le menu principal numéroté                                   |
+| `/model`          | —             | Liste les modèles Ollama et change le modèle actif                 |
+| `/ip`             | —             | Modifie l'IP ou l'URL du serveur Ollama (port `11434` par défaut)  |
+| `/file [chemin]`  | —             | Charge un fichier local (script, config, log) pour analyse         |
+| `/cmd [commande]` | —             | Exécute une commande shell et propose d'envoyer la sortie à l'IA   |
+| `/ps`             | —             | Affiche les modèles actuellement chargés en RAM et leur expiration |
+| `/pull`           | —             | Télécharge un nouveau modèle directement sur le serveur Ollama     |
+| `/lxc`            | —             | Ouvre le sous-menu d'administration du conteneur LXC               |
+| `/clear`          | `/c`          | Efface l'historique de la conversation et rafraîchit l'écran       |
+| `/help`           | `/h`, `/man`  | Affiche le manuel d'utilisation complet                            |
+| `/quit`           | `/exit`, `/q` | Quitte proprement l'application                                    |
 
 #### Sous-menu `/lxc`
 
-| Choix | Action |
-| :---: | :--- |
-| `[1]` à `[3]` | Démarrer / arrêter le conteneur, consulter son état et sa RAM |
-| `[4]` | Mettre à jour la stack (`docker compose pull && up -d` dans `/opt/ai-stack`) |
-| `[5]` | Recompiler un profil `sysadmin` depuis `/opt/ai-stack/Modelfile.sysadmin` *(si tu en crées un)* |
-| `[6]` | Ouvrir un shell root dans le conteneur (`lxc-attach`) |
-| `[7]` | Changer le nom du conteneur LXC ciblé |
+|     Choix     | Action                                                                                          |
+| :-----------: | :---------------------------------------------------------------------------------------------- |
+| `[1]` à `[3]` | Démarrer / arrêter le conteneur, consulter son état et sa RAM                                   |
+|     `[4]`     | Mettre à jour la stack (`docker compose pull && up -d` dans `/opt/ai-stack`)                    |
+|     `[5]`     | Recompiler un profil `sysadmin` depuis `/opt/ai-stack/Modelfile.sysadmin` _(si tu en crées un)_ |
+|     `[6]`     | Ouvrir un shell root dans le conteneur (`lxc-attach`)                                           |
+|     `[7]`     | Changer le nom du conteneur LXC ciblé                                                           |
 
 ### 2. Mode One-Shot & Pipes
 
@@ -473,17 +474,17 @@ Ce script supprime `/usr/local/bin/ai`, `~/.config/ai-cli/config` et `~/.local/s
 
 ## Dépannage
 
-| Problème | Solution |
-| :--- | :--- |
-| Docker ne démarre pas dans le LXC | Activer le **nesting** sur l'hôte (voir [Prérequis](#spécificité-lxc--activer-le-nesting)), puis redémarrer le conteneur |
-| `connection refused` sur le port 11434 | `cd /opt/ai-stack && docker compose ps` puis `docker compose logs ollama` |
-| AI-CLI affiche « HORS LIGNE » | Vérifier `OLLAMA_URL` (`/ip`) et tester `curl http://<IP>:11434/api/version` depuis le client |
-| Réponses très lentes | Modèle trop gros pour la RAM / le CPU : `free -h`, `htop`, utiliser `smollm2:135m` ou `qwen2.5:0.5b` |
-| `model not found` | Vérifier le tag exact avec `docker exec -it ollama ollama list` |
-| Conteneur qui redémarre en boucle | RAM insuffisante : `dmesg \| grep -i oom`, passer à un modèle plus léger |
-| Open WebUI ne voit aucun modèle | *Admin → Paramètres → Connexions* : vérifier l'URL `http://ollama:11434` |
-| Mot de passe admin Open WebUI perdu | Stack arrêtée, sauvegarder puis supprimer `/opt/ai-stack/openwebui_data/webui.db` (efface comptes **et** conversations) |
-| Disque plein | `du -sh /opt/ai-stack/*`, supprimer des modèles inutilisés, `docker system prune -a` |
+| Problème                               | Solution                                                                                                                 |
+| :------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| Docker ne démarre pas dans le LXC      | Activer le **nesting** sur l'hôte (voir [Prérequis](#spécificité-lxc--activer-le-nesting)), puis redémarrer le conteneur |
+| `connection refused` sur le port 11434 | `cd /opt/ai-stack && docker compose ps` puis `docker compose logs ollama`                                                |
+| AI-CLI affiche « HORS LIGNE »          | Vérifier `OLLAMA_URL` (`/ip`) et tester `curl http://<IP>:11434/api/version` depuis le client                            |
+| Réponses très lentes                   | Modèle trop gros pour la RAM / le CPU : `free -h`, `htop`, utiliser `smollm2:135m` ou `qwen2.5:0.5b`                     |
+| `model not found`                      | Vérifier le tag exact avec `docker exec -it ollama ollama list`                                                          |
+| Conteneur qui redémarre en boucle      | RAM insuffisante : `dmesg \| grep -i oom`, passer à un modèle plus léger                                                 |
+| Open WebUI ne voit aucun modèle        | _Admin → Paramètres → Connexions_ : vérifier l'URL `http://ollama:11434`                                                 |
+| Mot de passe admin Open WebUI perdu    | Stack arrêtée, sauvegarder puis supprimer `/opt/ai-stack/openwebui_data/webui.db` (efface comptes **et** conversations)  |
+| Disque plein                           | `du -sh /opt/ai-stack/*`, supprimer des modèles inutilisés, `docker system prune -a`                                     |
 
 ---
 
@@ -506,6 +507,7 @@ Ce script supprime `/usr/local/bin/ai`, `~/.config/ai-cli/config` et `~/.local/s
 ## Compatibilité
 
 L'utilisation de cet outil est optimisée pour :
+
 - **Serveur** : Linux avec gestionnaire de paquets APT (Debian / Ubuntu et dérivées), en bare-metal, VM ou conteneur LXC (nesting activé).
 - **Client AI-CLI** : toute distribution Linux avec Bash 4+, `curl` et `jq` (Arch, Debian, Ubuntu, Fedora...).
 - **Droits** : accès `root` ou `sudo` obligatoire pour l'installation du serveur.
@@ -523,6 +525,7 @@ N'hésitez pas à ouvrir une **issue** pour toute amélioration ou correction.
 ---
 
 ### Contact
+
 - Email : **contact@nlempereur.ovh**
 - Site web : https://nlempereur.ovh/contact.php
 - Portfolio : https://nlempereur.ovh
