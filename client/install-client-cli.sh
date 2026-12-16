@@ -38,3 +38,4 @@ PRISE EN MAIN DU CLIENT CLI "ai"
        journalctl -n 30 | ai "Identifie les erreurs critiques"
        ai "Audite ce script" < ~/mon_script.sh
 "
+
